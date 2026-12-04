@@ -1,51 +1,46 @@
-# 持续部署：main 有新提交就构建并发布到 GitHub Pages
+# 持续部署：仅发布本仓库 main 上通过完整 CI 的构建产物
 # 前置条件：仓库 Settings → Pages → Source 必须选 "GitHub Actions"，
 # 否则 deploy job 会因拿不到 github-pages environment 而失败
 name: Deploy
 
 on:
-  push:
+  # 手动重发请在 CI 页面选择 main 运行，成功后同样触发部署
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-  # 支持手动重发版（例如 Pages 内容异常时重跑）
-  workflow_dispatch:
 
-# 独立的并发组，语义与 CI 相反：部署不能被新提交打断，
-# 中途取消可能让 Pages 停在半发布状态，所以设 false 让它排队依次执行
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
-# Pages 发布所需的最小权限；deploy-pages 走 OIDC（id-token），不需要 PAT 或 secret
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+# 默认不授予权限，各 job 仅声明自身需要的权限
+permissions: {}
 
 jobs:
-  build:
-    name: Build
+  prepare:
+    name: Prepare Pages artifact
+    # 拒绝失败、取消、PR、其他分支和 fork 的 CI，避免发布未验证的产物
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' ||
+       github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      actions: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup
-        uses: ./.github/actions/setup
-
-      # vite.config.ts 已设 base: '/learn-vue-pina/'，产物资源路径自带该前缀，
-      # 与 https://<user>.github.io/learn-vue-pina/ 的访问路径对应
-      - name: Build
-        run: pnpm build-only
+      # 按上游 run-id 下载已验证提交的产物，不重新检出或执行仓库代码
+      - name: Download verified build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # 本项目用 createWebHistory，刷新/直达子路由会请求不存在的路径，
       # Pages 没有服务端重写，只能靠 404.html 返回 SPA 外壳再由前端路由接管
       - name: Add SPA fallback
         run: cp dist/index.html dist/404.html
-
-      # 读取仓库的 Pages 配置，生成后续发布所需的 base_path 等信息
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
 
       # 把 dist 打成 Pages 专用 artifact，交给下一步的 deploy job 消费
       - name: Upload Pages artifact
@@ -55,16 +50,28 @@ jobs:
 
   deploy:
     name: Deploy
-    # 构建成功才发布，避免发布半成品
-    needs: build
+    # 上游 CI 成功且产物准备完成才发布
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # 只有发布 job 可写 Pages 并申请 OIDC token
+    permissions:
+      pages: write
+      id-token: write
+    # 仅发布阶段互斥；不打断进行中的部署，也不保证所有等待项依次执行
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     # environment 与 Settings → Pages 绑定；url 会展示在部署记录和 commit 状态里，
     # 也可在此处配置必需的审批人来实现生产发布前人工卡点
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Pages 配置查询与发布权限都限制在此 job 内
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
       # 真正把 artifact 发布到 Pages；id 供上方 url 引用
       - name: Deploy to GitHub Pages
         id: deployment

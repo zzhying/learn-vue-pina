@@ -3,9 +3,11 @@
 version: 2
 
 updates:
-  # 监控 workflow 里用到的第三方 action 版本（checkout、setup-node、deploy-pages 等）
+  # 监控 workflow 与复合 Action 里用到的第三方 action 版本
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/setup
     schedule:
       interval: weekly
       day: monday
