@@ -1,0 +1,25 @@
+# 复合 Action：把「装 pnpm → 装 Node → 装依赖」收敛成一处复用，
+# CI / Deploy 中的每个 job 都只需 checkout 后写一行 - uses: ./.github/actions/setup
+name: Setup
+description: Install pnpm, Node.js and project dependencies
+
+runs:
+  using: composite
+  steps:
+    # 版本取自 package.json 的 packageManager 字段，无需在这里硬编码 version
+    - name: Set up pnpm
+      uses: pnpm/action-setup@v4
+
+    # Node 版本统一读 .nvmrc（当前为 24，与 package.json 的 engines 保持一致）
+    # cache: pnpm 会缓存 pnpm store，后续 job 的安装时间从数十秒降到数秒
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+
+    # --frozen-lockfile：lockfile 与 package.json 不一致时直接失败，
+    # 防止 CI 静默解析出新版本依赖，保证本地与线上依赖完全一致
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
