@@ -50,7 +50,7 @@ jobs:
 
       # run-id 与源码 SHA 都绑定到触发本次发布的 CI，不安装依赖或重新构建前端。
       - name: Download verified build artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
@@ -118,7 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: Download verified image archive
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # 使用上传步骤返回的唯一 ID，避免按可重复的名称选择到其他归档。
           artifact-ids: ${{ needs.image.outputs.artifact-id }}
