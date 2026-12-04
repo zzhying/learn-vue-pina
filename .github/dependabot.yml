@@ -3,6 +3,21 @@
 version: 2
 
 updates:
+  # 监控 Dockerfile 中固定版本和 digest 的 Nginx 基础镜像。
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Shanghai
+    commit-message:
+      prefix: 'chore(docker)'
+    labels:
+      - dependencies
+      - ci
+    open-pull-requests-limit: 5
+
   # 监控 workflow 与复合 Action 里用到的第三方 action 版本
   - package-ecosystem: github-actions
     directories:

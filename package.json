@@ -14,8 +14,8 @@
     "lint": "run-s \"lint:*\"",
     "lint:oxlint": "oxlint . --fix",
     "lint:eslint": "eslint . --fix --cache",
-    "format": "prettier --write --experimental-cli src/ tests/ .github/",
-    "format:check": "prettier --check --experimental-cli src/ tests/ .github/"
+    "format": "prettier --write --experimental-cli src/ tests/ .github/ deploy/",
+    "format:check": "prettier --check --experimental-cli src/ tests/ .github/ deploy/"
   },
   "dependencies": {
     "pinia": "^4.0.3",

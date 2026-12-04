@@ -1,6 +1,5 @@
-# 持续部署：仅发布本仓库 main 上通过完整 CI 的构建产物
-# 前置条件：仓库 Settings → Pages → Source 必须选 "GitHub Actions"，
-# 否则 deploy job 会因拿不到 github-pages environment 而失败
+# 持续部署：仅将本仓库 main 上通过完整 CI 的产物发布到腾讯云。
+# 镜像通过 SSH 直接传输；仅需 production 环境和可信 SSH 主机公钥，不需要镜像仓库。
 name: Deploy
 
 on:
@@ -13,9 +12,13 @@ on:
 # 默认不授予权限，各 job 仅声明自身需要的权限
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  prepare:
-    name: Prepare Pages artifact
+  image:
+    name: Build verified image archive
     # 拒绝失败、取消、PR、其他分支和 fork 的 CI，避免发布未验证的产物
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
@@ -24,55 +27,165 @@ jobs:
       (github.event.workflow_run.event == 'push' ||
        github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       actions: read
+      contents: read
+    outputs:
+      image-ref: ${{ steps.bundle.outputs.image-ref }}
+      archive-sha256: ${{ steps.bundle.outputs.archive-sha256 }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      # 按上游 run-id 下载已验证提交的产物，不重新检出或执行仓库代码
+      - name: Checkout verified source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      # run-id 与源码 SHA 都绑定到触发本次发布的 CI，不安装依赖或重新构建前端。
       - name: Download verified build artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: dist
           path: dist
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # 本项目用 createWebHistory，刷新/直达子路由会请求不存在的路径，
-      # Pages 没有服务端重写，只能靠 404.html 返回 SPA 外壳再由前端路由接管
-      - name: Add SPA fallback
-        run: cp dist/index.html dist/404.html
+      - name: Build, test and export image archive
+        id: bundle
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          test -s dist/index.html
+          tag="learn-vue:sha-$SOURCE_SHA-run-$GITHUB_RUN_ID-attempt-$GITHUB_RUN_ATTEMPT"
+          docker build --platform linux/amd64 --tag "$tag" \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "io.github.actions.ci-run-id=$CI_RUN_ID" .
+          image_ref=$(docker image inspect --format '{{.Id}}' "$tag")
+          [[ "$image_ref" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          bash .github/scripts/smoke-test.sh "$image_ref"
+          mkdir -p image-bundle
+          docker save "$tag" | gzip -1 > image-bundle/image.tar.gz
+          checksum=$(sha256sum image-bundle/image.tar.gz)
+          printf 'image-ref=%s\n' "$image_ref" >> "$GITHUB_OUTPUT"
+          printf 'archive-sha256=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
 
-      # 把 dist 打成 Pages 专用 artifact，交给下一步的 deploy job 消费
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      # 压缩包只用于跨 job 交付，按 artifact-id 绑定，不占用外部镜像仓库。
+      - name: Upload verified image archive
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          path: dist
+          name: image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: image-bundle/image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
   deploy:
-    name: Deploy
-    # 上游 CI 成功且产物准备完成才发布
-    needs: prepare
+    name: Deploy to Tencent Cloud
+    needs: image
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # 只有发布 job 可写 Pages 并申请 OIDC token
+    timeout-minutes: 30
     permissions:
-      pages: write
-      id-token: write
+      contents: read
+      actions: read
     # 仅发布阶段互斥；不打断进行中的部署，也不保证所有等待项依次执行
     concurrency:
-      group: pages
+      group: production
       cancel-in-progress: false
-    # environment 与 Settings → Pages 绑定；url 会展示在部署记录和 commit 状态里，
-    # 也可在此处配置必需的审批人来实现生产发布前人工卡点
     environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      name: production
+      url: ${{ vars.APP_URL }}
     steps:
-      # Pages 配置查询与发布权限都限制在此 job 内
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
+      - name: Checkout verified deployment scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
 
-      # 真正把 artifact 发布到 Pages；id 供上方 url 引用
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Download verified image archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.image.outputs.artifact-id }}
+          path: image-bundle
+          merge-multiple: true
+
+      # 在全新 runner 上加载归档并验证，确保 save/load 后仍是已测试的镜像。
+      - name: Verify and smoke test transferred archive
+        env:
+          IMAGE_REF: ${{ needs.image.outputs.image-ref }}
+          ARCHIVE_SHA256: ${{ needs.image.outputs.archive-sha256 }}
+        run: |
+          [[ "$IMAGE_REF" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          [[ "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]] || exit 1
+          printf '%s  image-bundle/image.tar.gz\n' "$ARCHIVE_SHA256" | sha256sum --check --strict
+          docker load --input image-bundle/image.tar.gz
+          [[ "$(docker image inspect --format '{{.Id}}' "$IMAGE_REF")" == "$IMAGE_REF" ]] || exit 1
+          IMAGE_REF="$IMAGE_REF" docker compose --file deploy/compose.yml config --quiet
+          bash .github/scripts/smoke-test.sh "$IMAGE_REF"
+
+      - name: Deploy immutable image over SSH
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          IMAGE_REF: ${{ needs.image.outputs.image-ref }}
+          ARCHIVE_SHA256: ${{ needs.image.outputs.archive-sha256 }}
+          SSH_HOST: ${{ vars.SSH_HOST }}
+          SSH_PORT: ${{ vars.SSH_PORT || '22' }}
+          SSH_USER: ${{ vars.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          latest_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$latest_sha" != "$SOURCE_SHA" ]]; then
+            echo '跳过发布：该 CI 的源码已不是 main 最新提交' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { echo 'SSH_HOST 无效'; exit 1; }
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$SSH_USER" != root ]] || { echo '请配置专用非 root SSH_USER'; exit 1; }
+          if ! [[ "$SSH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( SSH_PORT > 65535 )); then
+            echo 'SSH_PORT 无效'
+            exit 1
+          fi
+          [[ -n "$SSH_PRIVATE_KEY" && -n "$SSH_KNOWN_HOSTS" ]] || { echo '缺少 SSH 密钥或可信主机公钥'; exit 1; }
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$RELEASE_ID" =~ ^[0-9]{1,20}-[0-9]{1,6}$ ]] || exit 1
+          [[ "$CI_RUN_NUMBER" =~ ^[1-9][0-9]{0,12}$ ]] || exit 1
+          [[ "$IMAGE_REF" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+          [[ "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]] || exit 1
+
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/learn-vue-ssh.XXXXXX")
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh_options=(-i "$ssh_dir/key" -p "$SSH_PORT" -o BatchMode=yes -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          destination="$SSH_USER@$SSH_HOST"
+          remote="/opt/learn-vue/incoming/$RELEASE_ID"
+          # 参数已经过字符白名单校验，再用 %q 生成远端命令，避免二次解释注入。
+          printf -v upload_command 'umask 077; mkdir -p %q && tar -xf - -C %q' "$remote" "$remote"
+          # 有意在 runner 端展开已校验、转义的命令，而非读取远端环境变量。
+          # shellcheck disable=SC2029
+          tar -cf - -C "$GITHUB_WORKSPACE/.github/scripts" deploy.sh \
+            -C "$GITHUB_WORKSPACE/deploy" compose.yml \
+            -C "$GITHUB_WORKSPACE/image-bundle" image.tar.gz |
+            ssh "${ssh_options[@]}" "$destination" "$upload_command"
+
+          # 上传期间 main 也可能变化；紧邻实际发布再次校验。
+          latest_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$latest_sha" != "$SOURCE_SHA" ]]; then
+            echo '跳过发布：上传期间 main 已更新' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          printf -v deploy_command 'bash %q %q %q %q %q %q' \
+            "$remote/deploy.sh" "$IMAGE_REF" "$RELEASE_ID" "$SOURCE_SHA" "$CI_RUN_NUMBER" "$ARCHIVE_SHA256"
+          # 有意发送 runner 端生成的完整命令；参数已通过白名单和 %q 转义。
+          # shellcheck disable=SC2029
+          ssh "${ssh_options[@]}" "$destination" "$deploy_command"
+          printf '发布完成：%s\n\n镜像：%s\n' "$SOURCE_SHA" "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
