@@ -45,7 +45,7 @@ jobs:
 
       # 读取仓库的 Pages 配置，生成后续发布所需的 base_path 等信息
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       # 把 dist 打成 Pages 专用 artifact，交给下一步的 deploy job 消费
       - name: Upload Pages artifact
