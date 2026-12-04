@@ -30,7 +30,7 @@ jobs:
     steps:
       # 按上游 run-id 下载已验证提交的产物，不重新检出或执行仓库代码
       - name: Download verified build artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
