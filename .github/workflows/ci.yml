@@ -9,7 +9,7 @@ on:
   # 合入主干后再校验一次，同时也是部署的前提
   push:
     branches: [main]
-  # 允许在 Actions 页面手动重跑
+  # 允许在 Actions 页面手动重跑；选择 main 时，通过门禁后会触发部署
   workflow_dispatch:
 
 # 同一分支来了新提交就取消上一次仍在跑的 CI：省配额、反馈更快
@@ -96,6 +96,7 @@ jobs:
         with:
           name: dist
           path: dist
+          if-no-files-found: error
           retention-days: 7
 
   # 聚合 job：分支保护规则里只需要勾选它一个，以后增删 job 不用改仓库设置
