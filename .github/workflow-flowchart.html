@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>learn-vue · GitHub Actions 执行流程图</title>
+    <!-- 独立的流程说明页，不参与应用构建；工作流或脚本变更后需手动同步图表。 -->
+    <style>
+      :root {
+        font-family:
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        color: #1e293b;
+        background: #f1f5f9;
+        line-height: 1.65;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+      }
+
+      main {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 40px 24px;
+      }
+
+      h1,
+      h2 {
+        color: #0f172a;
+        line-height: 1.3;
+      }
+
+      h1 {
+        margin: 0 0 12px;
+        font-size: clamp(24px, 4vw, 36px);
+      }
+
+      h2 {
+        margin: 0 0 12px;
+        font-size: 22px;
+      }
+
+      p {
+        margin: 8px 0;
+      }
+
+      a {
+        color: #1d4ed8;
+        text-underline-offset: 3px;
+      }
+
+      code {
+        font-size: 0.92em;
+      }
+
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 24px;
+        margin: 20px 0;
+      }
+
+      section {
+        margin-top: 24px;
+        padding: 24px;
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        background: #fff;
+        scroll-margin-top: 24px;
+      }
+
+      .muted {
+        color: #475569;
+      }
+
+      #status {
+        padding: 12px 16px;
+        border-radius: 8px;
+        background: #e0f2fe;
+        color: #075985;
+      }
+
+      #status.error {
+        background: #fff1f2;
+        color: #9f1239;
+      }
+
+      /* 宽图在容器内部滚动，配合 tabindex 与焦点样式支持键盘浏览。 */
+      .diagram {
+        overflow: auto;
+        margin: 20px 0;
+        padding: 16px;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        background: #f8fafc;
+      }
+
+      .diagram:focus-visible {
+        outline: 3px solid #2563eb;
+        outline-offset: 3px;
+      }
+
+      .mermaid {
+        width: max-content;
+        min-width: 100%;
+        margin: 0;
+        text-align: center;
+      }
+
+      .mermaid svg {
+        display: block;
+        margin: 0 auto;
+      }
+
+      ul {
+        margin-bottom: 0;
+        padding-left: 24px;
+      }
+
+      li + li {
+        margin-top: 8px;
+      }
+
+      @media (max-width: 640px) {
+        main {
+          padding: 24px 12px;
+        }
+
+        section {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>GitHub Actions 执行流程图</h1>
+        <p class="muted">learn-vue · 质量检查、镜像交付、生产发布与失败回滚</p>
+        <p class="muted">
+          本页是当前配置的静态流程说明，不代表实际运行状态；图表通过 CDN 加载 Mermaid，需要联网。
+        </p>
+        <nav aria-label="流程图导航">
+          <a href="#pipeline">CI → 自动部署</a>
+          <a href="#server">服务器发布与回滚</a>
+        </nav>
+        <p id="status" role="status" aria-live="polite">正在加载 Mermaid 并绘制流程图……</p>
+        <noscript>请启用 JavaScript 查看图形；下方仍可阅读 Mermaid 流程源码。</noscript>
+      </header>
+
+      <!-- 对应 CI 与 Deploy 工作流；pre 保留 Mermaid 源码，禁用脚本时仍能阅读。 -->
+      <section id="pipeline" aria-labelledby="pipeline-title">
+        <h2 id="pipeline-title">1. CI → 自动部署</h2>
+        <p class="muted">
+          配置来源：<a href="./workflows/ci.yml">ci.yml</a>、
+          <a href="./workflows/deploy.yml">deploy.yml</a>、
+          <a href="./dependabot.yml">dependabot.yml</a>。四个 CI Job 并行执行，图表可横向滚动。
+        </p>
+        <div
+          class="diagram"
+          tabindex="0"
+          role="region"
+          aria-label="CI 与自动部署流程图，可横向滚动"
+        >
+          <pre class="mermaid">
+flowchart TD
+    DEP["Dependabot 每周一 09:00（上海）<br/>检查 npm、Actions、Docker 更新"] --> PR["创建依赖升级 PR"]
+    PR --> TRIGGER
+    TRIGGER["触发 CI<br/>PR → main / push → main / 手动运行"] --> START["启动四个并行 Job<br/>各自 Checkout + Setup"]
+
+    subgraph CI["CI：质量检查"]
+        START --> L["Lint<br/>oxlint → eslint → 格式检查<br/>→ Shell 语法与 ShellCheck"]
+        START --> T["Type check<br/>vue-tsc 类型检查"]
+        START --> U["Unit tests<br/>Vitest → 部署与回滚模拟测试"]
+        START --> B["Build<br/>前端构建 → Compose 配置校验<br/>→ 构建镜像 → 冒烟测试<br/>→ 上传 dist，保留 7 天"]
+        L --> G{"Quality Gate<br/>四个 Job 全部成功？"}
+        T --> G
+        U --> G
+        B --> G
+    end
+
+    G -->|否| STOP["CI 未通过，不部署"]
+    G -->|是| FILTER{"来自本仓库 main<br/>且为 push 或手动 CI？"}
+    FILTER -->|否| DONE["仅完成校验，不部署"]
+    FILTER -->|是| IMAGE
+
+    subgraph CD["Deploy：workflow_run 触发后的发布链路"]
+        IMAGE["image Job<br/>Checkout CI 对应 SHA<br/>按 CI run-id 下载 dist"] --> PACK["构建 linux/amd64 镜像<br/>→ 冒烟测试 → 导出压缩归档<br/>记录镜像 ID 和归档 SHA-256"]
+        PACK --> ART["上传镜像归档 Artifact<br/>保留 3 天"]
+        ART --> ENV["deploy Job<br/>production 环境与并发控制"]
+        ENV --> VERIFY["按 artifact-id 下载归档<br/>校验 SHA-256 → docker load<br/>校验镜像 ID、Compose → 冒烟测试"]
+        VERIFY --> NEW{"源码仍是 main 最新提交？"}
+        NEW -->|否| SKIP["跳过过期发布"]
+        NEW -->|是| SSH["校验 SSH 配置与可信主机公钥<br/>上传镜像归档、Compose、部署脚本"]
+        SSH --> AGAIN{"上传后再次检查<br/>仍是 main 最新提交？"}
+        AGAIN -->|否| SKIP
+        AGAIN -->|是| SERVER["通过 SSH 执行服务器 deploy.sh"]
+    end
+
+    classDef success fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef failure fill:#ffe4e6,stroke:#e11d48,color:#881337
+    classDef skipped fill:#fef3c7,stroke:#d97706,color:#78350f
+    class SERVER success
+    class STOP failure
+    class DONE,SKIP skipped
+          </pre>
+        </div>
+        <ul>
+          <li>
+            <a href="./actions/setup/action.yml">Setup</a>：安装 pnpm → 按 <code>.nvmrc</code> 安装
+            Node.js → <code>pnpm install --frozen-lockfile</code>。
+          </li>
+          <li>
+            同一 ref 的新 CI 会取消旧
+            CI；正在执行的生产部署不会被新部署取消，但不保证等待项全部依次执行。
+          </li>
+          <li>
+            Deploy 复用 CI 的 <code>dist</code>，只重新打包 Docker 镜像，不重新构建前端；镜像通过
+            SSH 直接交付，无需镜像仓库。
+          </li>
+          <li>
+            <code>workflow_run</code> 监听 main 上 CI 的完成事件，再由 image Job
+            的条件过滤失败、取消、PR
+            和其他不允许发布的来源。镜像制作、验证或传输失败会中止后续步骤。
+          </li>
+          <li>
+            <a href="./scripts/smoke-test.sh">冒烟测试</a>覆盖容器健康状态，以及
+            <a href="./scripts/check-site.py">首页、资源、健康端点、SPA 回退、404 和缓存策略</a>。
+          </li>
+        </ul>
+      </section>
+
+      <!-- 对应服务器脚本的切换、提交和回滚边界，不表示服务器的实时状态。 -->
+      <section id="server" aria-labelledby="server-title">
+        <h2 id="server-title">2. 服务器发布与回滚</h2>
+        <p class="muted">
+          脚本来源：<a href="./scripts/deploy.sh">deploy.sh</a>。默认发布目录为
+          <code>/opt/learn-vue</code>。
+        </p>
+        <div
+          class="diagram"
+          tabindex="0"
+          role="region"
+          aria-label="服务器发布与回滚流程图，可横向滚动"
+        >
+          <pre class="mermaid">
+flowchart TD
+    A["执行 deploy.sh"] --> B["校验参数、文件与工具<br/>获取 flock 发布锁"]
+    B --> C{"CI 序号小于<br/>上一成功版本？"}
+    C -->|是| SKIP["跳过过期发布"]
+    C -->|否| D["创建版本目录<br/>保存 Compose、镜像 ID、源码 SHA 等"]
+    D --> E{"Compose、归档校验、镜像加载<br/>镜像 ID 与平台检查通过？"}
+    E -->|否| KEEP["发布失败<br/>不切换当前服务"]
+    E -->|是| F["Compose 启动新版本<br/>不构建、不拉取镜像"]
+    F --> G{"启动与健康检查通过？<br/>镜像 ID 正确、容器 healthy<br/>首页包含 Vue 挂载节点"}
+    G -->|是| H["原子保存最近三次成功记录"]
+    H --> OK["发布成功"]
+    G -->|否| R{"存在上一成功版本？"}
+    H -->|提交前失败| R
+    R -->|是| BACK["恢复旧镜像与旧 Compose<br/>再次执行健康检查"]
+    BACK --> CHECK{"恢复成功？"}
+    CHECK -->|是| FAILED["回滚成功<br/>本次发布仍为失败"]
+    CHECK -->|否| MANUAL["回滚失败，需要人工恢复"]
+    R -->|否| FIRST["首次发布失败<br/>尝试停止故障服务"]
+
+    classDef success fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef failure fill:#ffe4e6,stroke:#e11d48,color:#881337
+    classDef skipped fill:#fef3c7,stroke:#d97706,color:#78350f
+    class OK success
+    class KEEP,FAILED,MANUAL,FIRST failure
+    class SKIP skipped
+          </pre>
+        </div>
+        <ul>
+          <li>
+            切换服务前的校验或加载失败不影响当前服务；从启动新版本开始，失败或可捕获的中断会触发恢复。
+          </li>
+          <li>
+            成功记录原子提交后不再回滚；仅记录最近三次成功发布，不自动清理对应配置、镜像或归档。
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <script type="module">
+      const status = document.getElementById('status')
+
+      try {
+        // 固定 CDN 版本；放在 try 内动态导入，以便网络加载失败也能显示明确提示。
+        const { default: mermaid } =
+          await import('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs')
+        mermaid.initialize({
+          // 关闭自动渲染，统一等待下方 run 完成后再更新状态提示。
+          startOnLoad: false,
+          // 限制图表中的 HTML 与交互能力，保留 Mermaid 的严格安全模式。
+          securityLevel: 'strict',
+          theme: 'base',
+          fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, sans-serif',
+          themeVariables: {
+            primaryColor: '#eff6ff',
+            primaryTextColor: '#1e293b',
+            primaryBorderColor: '#60a5fa',
+            lineColor: '#64748b',
+            secondaryColor: '#f0fdf4',
+            tertiaryColor: '#f8fafc',
+            clusterBkg: '#ffffff',
+            clusterBorder: '#cbd5e1',
+          },
+          // 不强制缩小到视口宽度，较宽的图交由外层容器滚动，保持文字可读。
+          flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'linear' },
+        })
+        await mermaid.run({ querySelector: '.mermaid' })
+        status.textContent = '流程图已生成。可通过上方导航跳转，宽图可横向滚动查看。'
+      } catch (error) {
+        status.classList.add('error')
+        status.textContent =
+          '流程图加载失败，请检查网络并刷新页面。Mermaid 流程源码保留在本 HTML 文件中。'
+        console.error('Mermaid 流程图渲染失败：', error)
+      }
+    </script>
+  </body>
+</html>

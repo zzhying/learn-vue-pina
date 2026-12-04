@@ -1,12 +1,15 @@
 # 复合 Action：把「装 pnpm → 装 Node → 装依赖」收敛成一处复用，
 # CI / Deploy 中的每个 job 都只需 checkout 后写一行 - uses: ./.github/actions/setup
+# 当前调用方是 CI 的四个检查 job；Deploy 复用构建产物，不需要安装前端依赖。
 name: Setup
 description: Install pnpm, Node.js and project dependencies
 
+# 复合 Action 在调用方的 runner 和工作目录内执行，使用前必须先检出仓库。
 runs:
   using: composite
   steps:
     # 版本取自 package.json 的 packageManager 字段，无需在这里硬编码 version
+    # 先准备 pnpm，再让 setup-node 通过 pnpm 定位缓存目录，顺序不能颠倒。
     - name: Set up pnpm
       uses: pnpm/action-setup@v4
 
@@ -16,10 +19,12 @@ runs:
       uses: actions/setup-node@v4
       with:
         node-version-file: .nvmrc
+        # 缓存的是下载包的 store，而非 node_modules；命中缓存后仍需执行安装。
         cache: pnpm
 
     # --frozen-lockfile：lockfile 与 package.json 不一致时直接失败，
     # 防止 CI 静默解析出新版本依赖，保证本地与线上依赖完全一致
     - name: Install dependencies
+      # 复合 Action 的 run 步骤必须显式指定 Shell，不能依赖工作流的默认值。
       shell: bash
       run: pnpm install --frozen-lockfile

@@ -21,6 +21,7 @@ concurrency:
 permissions:
   contents: read
 
+# 各 job 使用独立 runner，不能共享已安装的依赖或工作目录，因此分别执行 Setup。
 jobs:
   lint:
     name: Lint
@@ -45,6 +46,7 @@ jobs:
       - name: Check formatting
         run: pnpm format:check
 
+      # bash -n 仅检查语法；ShellCheck 再检查引用、变量展开等 Shell 易错用法。
       - name: Check deployment scripts
         run: |
           bash -n .github/scripts/deploy.sh
@@ -81,6 +83,8 @@ jobs:
       - name: Run tests
         run: pnpm test:unit --run
 
+      # Python 标准库测试通过命令和 HTTP 替身验证发布，不连接生产服务器。
+      # -B 禁止生成字节码缓存，避免测试脚本留下 __pycache__ 文件。
       - name: Test deployment and rollback
         run: python3 -B -m unittest discover -s .github/tests -p 'test_*.py' -v
 
@@ -96,20 +100,24 @@ jobs:
         uses: ./.github/actions/setup
 
       # 只用 build-only：类型检查已在上面的独立 job 做过，避免重复一次 vue-tsc
+      # 生产站点部署在域名根目录，资源路径不能沿用 GitHub Pages 的仓库名前缀。
       - name: Build
         run: pnpm build-only --base=/
 
+      # 只解析并校验 Compose 配置，不启动服务；IMAGE_REF 用于满足必填的镜像变量。
       - name: Validate container configuration
         env:
           IMAGE_REF: learn-vue:ci
         run: docker compose --file deploy/compose.yml config --quiet
 
+      # 与服务器统一使用 linux/amd64；验证容器健康、静态资源和路由后才能交付 dist。
       - name: Build and test runtime image
         run: |
           docker build --platform linux/amd64 --tag learn-vue:ci .
           bash .github/scripts/smoke-test.sh learn-vue:ci
 
       # 产物留存 7 天，便于失败时下载排查
+      # Deploy 按触发 CI 的 run-id 下载此 dist，确保发布使用本次已验证的前端产物。
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
