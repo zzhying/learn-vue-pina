@@ -49,7 +49,7 @@ jobs:
 
       # 把 dist 打成 Pages 专用 artifact，交给下一步的 deploy job 消费
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
