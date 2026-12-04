@@ -11,7 +11,7 @@ runs:
     # 版本取自 package.json 的 packageManager 字段，无需在这里硬编码 version
     # 先准备 pnpm，再让 setup-node 通过 pnpm 定位缓存目录，顺序不能颠倒。
     - name: Set up pnpm
-      uses: pnpm/action-setup@v4
+      uses: pnpm/action-setup@v6
 
     # Node 版本统一读 .nvmrc（当前为 24，与 package.json 的 engines 保持一致）
     # cache: pnpm 会缓存 pnpm store，后续 job 的安装时间从数十秒降到数秒
