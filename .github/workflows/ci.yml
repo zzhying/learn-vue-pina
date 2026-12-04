@@ -45,6 +45,12 @@ jobs:
       - name: Check formatting
         run: pnpm format:check
 
+      - name: Check deployment scripts
+        run: |
+          bash -n .github/scripts/deploy.sh
+          bash -n .github/scripts/smoke-test.sh
+          shellcheck .github/scripts/*.sh
+
   typecheck:
     name: Type check
     runs-on: ubuntu-latest
@@ -75,10 +81,13 @@ jobs:
       - name: Run tests
         run: pnpm test:unit --run
 
+      - name: Test deployment and rollback
+        run: python3 -B -m unittest discover -s .github/tests -p 'test_*.py' -v
+
   build:
     name: Build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -88,7 +97,17 @@ jobs:
 
       # 只用 build-only：类型检查已在上面的独立 job 做过，避免重复一次 vue-tsc
       - name: Build
-        run: pnpm build-only
+        run: pnpm build-only --base=/
+
+      - name: Validate container configuration
+        env:
+          IMAGE_REF: learn-vue:ci
+        run: docker compose --file deploy/compose.yml config --quiet
+
+      - name: Build and test runtime image
+        run: |
+          docker build --platform linux/amd64 --tag learn-vue:ci .
+          bash .github/scripts/smoke-test.sh learn-vue:ci
 
       # 产物留存 7 天，便于失败时下载排查
       - name: Upload build artifact
