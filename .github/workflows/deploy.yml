@@ -75,4 +75,4 @@ jobs:
       # 真正把 artifact 发布到 Pages；id 供上方 url 引用
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
