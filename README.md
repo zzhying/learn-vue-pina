@@ -1,54 +1,71 @@
 # learn-vue
 
-This template should help get you started developing with Vue 3 in Vite.
+基于 Vue 3 + TypeScript + Vite 的 Pinia 计数器面板，用于练习组合式 API、状态管理与单元测试。
 
-## Recommended IDE Setup
+## 功能
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+- 计数范围 0–100，展示双倍数值与进度条
+- 自定义步长（1–10），非法输入即时提示并拦截
+- 到达上下限时禁用对应按钮，历史记录按**实际增量**记账（如 95 + 步长 10 记为 `+5 → 100`）
+- 操作历史最多保留 10 条，支持一键清空
+- 计数与操作历史一并写入 `localStorage`，存储不可用时静默降级
+- 全局快捷键：`+` 增加、`-` 减少、`0` 重置
 
-## Recommended Browser Setup
+## 技术栈
 
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
+Vue 3 · Pinia · Vue Router · TypeScript · Vite · Vitest + jsdom · ESLint + oxlint · Prettier
 
-## Type Support for `.vue` Imports in TS
+## 环境要求
 
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
+- Node.js `^22.18.0 || >=24.12.0`（`.nvmrc` 指向 24，推荐 `nvm use`）
+- pnpm 10
 
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
+## 开始
 
 ```sh
+nvm use
 pnpm install
-```
-
-### Compile and Hot-Reload for Development
-
-```sh
 pnpm dev
 ```
 
-### Type-Check, Compile and Minify for Production
+## 常用脚本
 
-```sh
-pnpm build
+| 命令                | 说明                                                  |
+| ------------------- | ----------------------------------------------------- |
+| `pnpm dev`          | 启动开发服务器（HMR）                                 |
+| `pnpm build`        | 类型检查 + 生产构建                                   |
+| `pnpm preview`      | 预览构建产物                                          |
+| `pnpm type-check`   | `vue-tsc --build`                                     |
+| `pnpm test:unit`    | Vitest（watch 模式），`pnpm test:unit --run` 只跑一次 |
+| `pnpm lint`         | 依次执行 oxlint 与 ESLint 并自动修复                  |
+| `pnpm format`       | Prettier 格式化 `src/`、`tests/`、`.github/`          |
+| `pnpm format:check` | 仅校验格式，不写入                                    |
+
+## 目录结构
+
+```
+src/
+├── components/counter/   # 纯受控展示组件（CounterDisplay / CounterControls / CounterHistory）
+├── composables/          # useCounterPanel：步长输入校验、按钮编排、全局快捷键
+├── stores/counter.ts     # 状态、边界钳制、历史与 localStorage 持久化
+├── views/HomeView.vue    # 页面布局
+└── assets/               # base.css / main.css
+tests/                    # 单测，目录结构与 src 镜像
+.github/workflows/ci.yml  # CI 流水线
 ```
 
-### Run Unit Tests with [Vitest](https://vitest.dev/)
+## 测试
 
-```sh
-pnpm test:unit
-```
+测试统一放在 `tests/`（不再放在 `src/**/__tests__`），由 [vitest.config.ts](./vitest.config.ts) 的 `include: ['tests/**/*.spec.ts']` 收集。`tests/helpers/counter-test-utils.ts` 负责每个用例前清空 `localStorage` 并换用全新的 Pinia 实例，避免状态串扰。
 
-### Lint with [ESLint](https://eslint.org/)
+## 持续集成
 
-```sh
-pnpm lint
-```
+`.github/workflows/ci.yml` 在**任意分支 push** 以及**向 `main` 提 PR** 时触发，同一 ref 的新提交会取消上一次运行，依次执行：
+
+`oxlint` → `eslint` → `prettier --check` → `vue-tsc` → `vitest run` → `vite build`
+
+Node 版本由 `.nvmrc` 提供，包管理器与锁文件通过 pnpm 10 + `--frozen-lockfile` 保证一致。
+
+## 推荐 IDE 配置
+
+[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar)（并禁用 Vetur）。TypeScript 无法直接解析 `.vue` 的类型信息，因此类型检查使用 `vue-tsc` 而非 `tsc`。
