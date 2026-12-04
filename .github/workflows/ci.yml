@@ -119,7 +119,7 @@ jobs:
       # 产物留存 7 天，便于失败时下载排查
       # Deploy 按触发 CI 的 run-id 下载此 dist，确保发布使用本次已验证的前端产物。
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist
