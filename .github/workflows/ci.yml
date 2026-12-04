@@ -1,0 +1,118 @@
+# 质量门禁：PR 与主干提交都要通过 lint / 类型检查 / 单测 / 构建
+# 四个 job 并行执行，最后由 gate 汇总成一个「必过检查」
+name: CI
+
+on:
+  # PR 只做校验，不部署
+  pull_request:
+    branches: [main]
+  # 合入主干后再校验一次，同时也是部署的前提
+  push:
+    branches: [main]
+  # 允许在 Actions 页面手动重跑
+  workflow_dispatch:
+
+# 同一分支来了新提交就取消上一次仍在跑的 CI：省配额、反馈更快
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# 最小权限：CI 只读仓库内容，不写任何东西
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      # 只检查不修复：CI 里不能出现 --fix，否则「本地过了线上没过」会反过来
+      - name: Lint (oxlint)
+        run: pnpm exec oxlint .
+
+      # --max-warnings=0 让 warning 也判定为失败，避免告警长期堆积
+      - name: Lint (eslint)
+        run: pnpm exec eslint . --max-warnings=0
+
+      # 校验 src/ tests/ .github/ 是否符合 Prettier 风格（含本目录的 YAML）
+      - name: Check formatting
+        run: pnpm format:check
+
+  typecheck:
+    name: Type check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      # vue-tsc --build，覆盖 .vue 模板内的类型错误
+      - name: Type check
+        run: pnpm type-check
+
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      # --run 必须加，否则 vitest 进入 watch 模式，job 会一直挂着直到超时
+      - name: Run tests
+        run: pnpm test:unit --run
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      # 只用 build-only：类型检查已在上面的独立 job 做过，避免重复一次 vue-tsc
+      - name: Build
+        run: pnpm build-only
+
+      # 产物留存 7 天，便于失败时下载排查
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 7
+
+  # 聚合 job：分支保护规则里只需要勾选它一个，以后增删 job 不用改仓库设置
+  gate:
+    name: Quality Gate
+    # 前置 job 失败/skipped 时 gate 也必须运行，才能把失败结果汇总出来
+    if: always()
+    needs: [lint, typecheck, test, build]
+    runs-on: ubuntu-latest
+    steps:
+      # 逐个检查上游结果，任一不是 success 就退出非 0，让 gate 变红
+      - name: Aggregate job results
+        run: |
+          for r in "${{ needs.lint.result }}" \
+                   "${{ needs.typecheck.result }}" \
+                   "${{ needs.test.result }}" \
+                   "${{ needs.build.result }}"; do
+            echo "job result: $r"
+            [ "$r" = "success" ] || exit 1
+          done

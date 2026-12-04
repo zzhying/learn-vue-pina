@@ -1,0 +1,43 @@
+# 依赖自动升级：每周为 actions 与 npm 依赖开 PR，
+# 这些 PR 会自动触发 ci.yml 校验，通过后再合并
+version: 2
+
+updates:
+  # 监控 workflow 里用到的第三方 action 版本（checkout、setup-node、deploy-pages 等）
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Shanghai
+    # 统一 commit 前缀与标签，方便在 PR 列表里筛选依赖升级
+    commit-message:
+      prefix: 'chore(actions)'
+    labels:
+      - dependencies
+      - ci
+    # 同时最多开 5 个 PR，避免一次刷新太多淹没其他改动
+    open-pull-requests-limit: 5
+
+  # 监控 package.json 中的 npm 依赖
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Shanghai
+    commit-message:
+      prefix: 'chore(deps)'
+    labels:
+      - dependencies
+    open-pull-requests-limit: 5
+    # 把 devDependencies 的 minor/patch 升级合并到一个 PR，减少评审次数；
+    # 生产依赖与 major 升级仍单独成 PR，保持可控
+    groups:
+      dev-minor-patch:
+        dependency-type: development
+        update-types:
+          - minor
+          - patch
