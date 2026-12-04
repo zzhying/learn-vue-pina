@@ -85,7 +85,7 @@ jobs:
       # 压缩包只用于跨 job 交付，按 artifact-id 绑定，不占用外部镜像仓库。
       - name: Upload verified image archive
         id: upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-${{ github.run_id }}-${{ github.run_attempt }}
           path: image-bundle/image.tar.gz
