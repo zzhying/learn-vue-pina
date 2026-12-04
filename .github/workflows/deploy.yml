@@ -70,7 +70,7 @@ jobs:
     steps:
       # Pages 配置查询与发布权限都限制在此 job 内
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       # 真正把 artifact 发布到 Pages；id 供上方 url 引用
       - name: Deploy to GitHub Pages
