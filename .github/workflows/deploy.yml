@@ -6,6 +6,7 @@ on:
   # 手动重发请在 CI 页面选择 main 运行，成功后同样触发部署
   workflow_run:
     workflows: [CI]
+    # completed 包含成功、失败和取消；真正的发布资格由 image job 的 if 判断。
     types: [completed]
     branches: [main]
 
@@ -17,6 +18,7 @@ defaults:
     shell: bash
 
 jobs:
+  # 镜像制作不绑定 production 环境，SSH 凭据仅在后面的 deploy job 中使用。
   image:
     name: Build verified image archive
     # 拒绝失败、取消、PR、其他分支和 fork 的 CI，避免发布未验证的产物
@@ -29,13 +31,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
+      # 跨 CI 运行下载产物需要 actions: read；检出对应源码需要 contents: read。
       actions: read
       contents: read
+    # 镜像 ID 标识加载后的镜像，归档哈希校验传输内容，artifact-id 绑定交付文件。
     outputs:
       image-ref: ${{ steps.bundle.outputs.image-ref }}
       archive-sha256: ${{ steps.bundle.outputs.archive-sha256 }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
+      # 不使用工作流默认的分支头；固定为通过 CI 的提交，并避免在 Git 配置中留存凭据。
+      # 发布链路的第三方 Action 固定到提交 SHA，旁边的版本注释仅用于阅读。
       - name: Checkout verified source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -59,6 +65,7 @@ jobs:
         run: |
           [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
           test -s dist/index.html
+          # 标签区分源码、发布运行与重试；实际部署引用后面解析出的不可变镜像 ID。
           tag="learn-vue:sha-$SOURCE_SHA-run-$GITHUB_RUN_ID-attempt-$GITHUB_RUN_ATTEMPT"
           docker build --platform linux/amd64 --tag "$tag" \
             --label "org.opencontainers.image.revision=$SOURCE_SHA" \
@@ -68,8 +75,10 @@ jobs:
           [[ "$image_ref" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
           bash .github/scripts/smoke-test.sh "$image_ref"
           mkdir -p image-bundle
+          # 导出完整本地镜像；快速压缩减少 SSH 传输体积，不依赖远端仓库拉取。
           docker save "$tag" | gzip -1 > image-bundle/image.tar.gz
           checksum=$(sha256sum image-bundle/image.tar.gz)
+          # 步骤输出经 job outputs 传给 deploy；此处写入的是元数据而不是归档本身。
           printf 'image-ref=%s\n' "$image_ref" >> "$GITHUB_OUTPUT"
           printf 'archive-sha256=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
 
@@ -81,6 +90,7 @@ jobs:
           name: image-${{ github.run_id }}-${{ github.run_attempt }}
           path: image-bundle/image.tar.gz
           if-no-files-found: error
+          # 文件已由 gzip 压缩，Artifact 上传时不再重复压缩。
           compression-level: 0
           retention-days: 3
 
@@ -96,6 +106,7 @@ jobs:
     concurrency:
       group: production
       cancel-in-progress: false
+    # SSH 变量和密钥在 production 环境配置；若设有审批规则，在此阶段生效。
     environment:
       name: production
       url: ${{ vars.APP_URL }}
@@ -109,6 +120,7 @@ jobs:
       - name: Download verified image archive
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          # 使用上传步骤返回的唯一 ID，避免按可重复的名称选择到其他归档。
           artifact-ids: ${{ needs.image.outputs.artifact-id }}
           path: image-bundle
           merge-multiple: true
@@ -129,8 +141,10 @@ jobs:
 
       - name: Deploy immutable image over SSH
         env:
+          # gh 只查询 main 当前 SHA；SSH 密钥与预先信任的主机公钥分别来自环境 Secret。
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          # CI 序号用于服务器拒绝旧发布；发布编号还包含重试次数，保证目录不被覆盖。
           CI_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
           RELEASE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           IMAGE_REF: ${{ needs.image.outputs.image-ref }}
@@ -141,11 +155,44 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
+          started_at=$SECONDS
+          stage_started=$SECONDS
+          stage_name=''
+          ssh_dir=''
+          printf '### SSH 发布阶段计时\n\n| 阶段 | 耗时 | 退出码 |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          end_stage() {
+            local result=$1
+            if [[ -n "$stage_name" ]]; then
+              printf '[runner][结束] %s：%ss，退出码 %s\n' "$stage_name" "$((SECONDS - stage_started))" "$result"
+              printf '| %s | %ss | %s |\n' "$stage_name" "$((SECONDS - stage_started))" "$result" >> "$GITHUB_STEP_SUMMARY"
+              stage_name=''
+            fi
+          }
+          begin_stage() {
+            end_stage 0
+            stage_name=$1
+            stage_started=$SECONDS
+            printf '[runner][开始] %s\n' "$stage_name"
+          }
+          finish_step() {
+            local result=$?
+            trap - EXIT
+            # 日志或清理失败不能覆盖原始退出码，也不能阻止清理 SSH 凭据。
+            set +e
+            end_stage "$result"
+            printf '\nSSH 发布总耗时：%ss，退出码 %s\n' "$((SECONDS - started_at))" "$result" | tee -a "$GITHUB_STEP_SUMMARY"
+            [[ -z "$ssh_dir" ]] || rm -rf -- "$ssh_dir"
+            exit "$result"
+          }
+          trap finish_step EXIT
+          begin_stage 'main 新鲜度与参数检查'
+          # 等待生产环境审批或并发锁期间，main 可能已更新，传输前先跳过旧提交。
           latest_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
           if [[ "$latest_sha" != "$SOURCE_SHA" ]]; then
             echo '跳过发布：该 CI 的源码已不是 main 最新提交' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # 参数白名单同时限制配置格式和可传入远端 Shell 的字符。
           [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { echo 'SSH_HOST 无效'; exit 1; }
           [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$SSH_USER" != root ]] || { echo '请配置专用非 root SSH_USER'; exit 1; }
           if ! [[ "$SSH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( SSH_PORT > 65535 )); then
@@ -158,34 +205,95 @@ jobs:
           [[ "$IMAGE_REF" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
           [[ "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]] || exit 1
 
+          # 临时凭据仅当前用户可读，退出时清理；不通过即时扫描替代可信主机公钥。
           umask 077
           ssh_dir=$(mktemp -d "$RUNNER_TEMP/learn-vue-ssh.XXXXXX")
-          trap 'rm -rf "$ssh_dir"' EXIT
+          # EXIT 处理器同时记录失败阶段耗时并清理凭据。
           printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          # 禁止交互式认证并严格校验主机身份；保活参数让失联连接及时失败。
           ssh_options=(-i "$ssh_dir/key" -p "$SSH_PORT" -o BatchMode=yes -o IdentitiesOnly=yes
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts"
             -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
           destination="$SSH_USER@$SSH_HOST"
+          # 每次发布独立上传到 incoming；服务器脚本再保存版本配置和成功记录。
           remote="/opt/learn-vue/incoming/$RELEASE_ID"
+          begin_stage '上传部署脚本与配置'
           # 参数已经过字符白名单校验，再用 %q 生成远端命令，避免二次解释注入。
           printf -v upload_command 'umask 077; mkdir -p %q && tar -xf - -C %q' "$remote" "$remote"
           # 有意在 runner 端展开已校验、转义的命令，而非读取远端环境变量。
           # shellcheck disable=SC2029
           tar -cf - -C "$GITHUB_WORKSPACE/.github/scripts" deploy.sh \
-            -C "$GITHUB_WORKSPACE/deploy" compose.yml \
-            -C "$GITHUB_WORKSPACE/image-bundle" image.tar.gz |
+            -C "$GITHUB_WORKSPACE/deploy" compose.yml |
             ssh "${ssh_options[@]}" "$destination" "$upload_command"
 
+          begin_stage '探测远端镜像'
+          printf -v probe_command 'bash %q --probe %q' "$remote/deploy.sh" "$IMAGE_REF"
+          # shellcheck disable=SC2029
+          delivery_mode=$(ssh "${ssh_options[@]}" "$destination" "$probe_command")
+          case "$delivery_mode" in
+            cached)
+              printf '命中完整镜像 ID，跳过镜像上传与加载：%s\n' "$IMAGE_REF"
+              ;;
+            archive)
+              begin_stage '上传镜像归档'
+              printf -v archive_command 'umask 077; cat > %q && mv -f -- %q %q' \
+                "$remote/image.tar.gz.part" "$remote/image.tar.gz.part" "$remote/image.tar.gz"
+              # Python 标准库提供非 TTY 进度；仅 stderr 打印日志，stdout 原样传输字节。
+              # 写入进度不等于远端验收；管道和 SSH 均成功后才进入下一阶段。
+              # shellcheck disable=SC2029
+              python3 -c '
+          import os
+          import sys
+          import time
+
+          with open(sys.argv[1], "rb") as archive:
+              total = os.fstat(archive.fileno()).st_size
+              if total <= 0:
+                  sys.exit("镜像归档为空")
+              started = last = time.monotonic()
+              sent = 0
+              print(f"[上传] 0/{total} 字节，0.0%", file=sys.stderr, flush=True)
+              while chunk := archive.read(256 * 1024):
+                  sys.stdout.buffer.write(chunk)
+                  sys.stdout.buffer.flush()
+                  sent += len(chunk)
+                  now = time.monotonic()
+                  if now - last >= 5 or sent == total:
+                      elapsed = max(now - started, 0.001)
+                      rate = sent / elapsed
+                      eta = max(total - sent, 0) / rate
+                      print(
+                          f"[上传] {sent}/{total} 字节，{sent / total:.1%}，"
+                          f"平均 {rate / 1048576:.2f} MiB/s，"
+                          f"已用 {elapsed:.1f}s，预计剩余 {eta:.1f}s",
+                          file=sys.stderr, flush=True,
+                      )
+                      last = now
+          ' "$GITHUB_WORKSPACE/image-bundle/image.tar.gz" |
+                ssh "${ssh_options[@]}" "$destination" "$archive_command"
+              printf '镜像归档上传完成，远端已接收；发布前仍需校验 SHA-256\n'
+              ;;
+            *)
+              echo '远端镜像探测返回无效结果'
+              exit 1
+              ;;
+          esac
+
+          begin_stage '发布前再次检查 main'
           # 上传期间 main 也可能变化；紧邻实际发布再次校验。
           latest_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
           if [[ "$latest_sha" != "$SOURCE_SHA" ]]; then
             echo '跳过发布：上传期间 main 已更新' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          printf -v deploy_command 'bash %q %q %q %q %q %q' \
-            "$remote/deploy.sh" "$IMAGE_REF" "$RELEASE_ID" "$SOURCE_SHA" "$CI_RUN_NUMBER" "$ARCHIVE_SHA256"
+          begin_stage '远端部署（细分耗时见服务器日志）'
+          # 参数依次为镜像 ID、发布编号、源码 SHA、CI 序号、归档哈希和交付模式。
+          # SSH 透传脚本退出码；远端失败时不会写入下方的发布完成摘要。
+          printf -v deploy_command 'bash %q %q %q %q %q %q %q' \
+            "$remote/deploy.sh" "$IMAGE_REF" "$RELEASE_ID" "$SOURCE_SHA" "$CI_RUN_NUMBER" "$ARCHIVE_SHA256" "$delivery_mode"
           # 有意发送 runner 端生成的完整命令；参数已通过白名单和 %q 转义。
           # shellcheck disable=SC2029
           ssh "${ssh_options[@]}" "$destination" "$deploy_command"
-          printf '发布完成：%s\n\n镜像：%s\n' "$SOURCE_SHA" "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
+          end_stage 0
+          printf '\n发布完成：%s\n\n镜像：%s\n\n镜像交付模式：%s\n' "$SOURCE_SHA" "$IMAGE_REF" "$delivery_mode" >> "$GITHUB_STEP_SUMMARY"

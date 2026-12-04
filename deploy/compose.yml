@@ -1,20 +1,32 @@
 # IMAGE_REF 是归档加载后的完整 sha256 镜像 ID，由发布脚本提供。
 services:
   web:
+    # IMAGE_REF 未设置或为空时直接报错，避免启动错误的镜像。
     image: ${IMAGE_REF:?必须指定本地镜像 ID}
+    # 仅使用已加载到服务器的本地镜像，不从远程仓库拉取。
     pull_policy: never
+    # 与构建产物的目标架构保持一致。
     platform: linux/amd64
     ports:
+      # 将宿主机的 80 端口映射到容器内 Nginx 的 80 端口。
       - '80:80'
+    # 容器退出后自动重启；手动停止的容器不会自动恢复。
     restart: unless-stopped
+    # 健康检查只标记容器健康状态，不会因 unhealthy 自动重启容器。
     healthcheck:
+      # 在容器内请求 Nginx 健康端点，丢弃响应正文，以退出码判断结果。
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/healthz']
+      # 常规检查间隔与单次检查的最长等待时间。
       interval: 5s
       timeout: 3s
+      # 启动宽限期内的失败不计入重试次数；首次成功后开始正常计数。
       start_period: 5s
+      # 连续失败 3 次后标记为 unhealthy。
       retries: 3
+    # 对容器的标准输出和标准错误日志启用轮转，限制磁盘占用。
     logging:
       driver: json-file
       options:
+        # 每个日志文件最多 10 MB，每个容器最多保留 3 个日志文件。
         max-size: '10m'
         max-file: '3'

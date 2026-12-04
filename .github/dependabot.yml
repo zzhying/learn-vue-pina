@@ -1,7 +1,10 @@
 # 依赖自动升级：每周为 actions 与 npm 依赖开 PR，
 # 这些 PR 会自动触发 ci.yml 校验，通过后再合并
+# 同时覆盖 Docker 基础镜像；本文件只配置更新 PR，不配置自动合并或直接部署。
 version: 2
 
+# 三类生态分别检查：directory/directories 都以仓库根目录为基准。
+# 下方计划使用上海时区，表示依赖检查时间，而非生产发布时间。
 updates:
   # 监控 Dockerfile 中固定版本和 digest 的 Nginx 基础镜像。
   - package-ecosystem: docker
@@ -20,6 +23,7 @@ updates:
 
   # 监控 workflow 与复合 Action 里用到的第三方 action 版本
   - package-ecosystem: github-actions
+    # 根目录覆盖工作流；额外列出本地复合 Action，避免遗漏其内部依赖。
     directories:
       - /
       - /.github/actions/setup
@@ -39,6 +43,7 @@ updates:
 
   # 监控 package.json 中的 npm 依赖
   - package-ecosystem: npm
+    # 使用 npm 生态识别 package.json 与 pnpm 锁文件，无需单独的 pnpm 生态条目。
     directory: /
     schedule:
       interval: weekly
