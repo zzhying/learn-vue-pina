@@ -16,7 +16,7 @@ runs:
     # Node 版本统一读 .nvmrc（当前为 24，与 package.json 的 engines 保持一致）
     # cache: pnpm 会缓存 pnpm store，后续 job 的安装时间从数十秒降到数秒
     - name: Set up Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@v7
       with:
         node-version-file: .nvmrc
         # 缓存的是下载包的 store，而非 node_modules；命中缓存后仍需执行安装。
